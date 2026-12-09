@@ -6,7 +6,7 @@
 
 <p align="center">
 用一台 Windows 電腦和一支 USB 鏡頭，做成可以在外面用手機看的監控系統。<br>
-即時畫面（含聲音）、手動錄影、截圖、回放；只有自己的裝置連得進來。
+即時畫面（含聲音）、手動錄影、截圖、回放，以及人、動物、車輛和聲音的辨識提醒；只有自己的裝置連得進來。
 </p>
 
 <p align="center">
@@ -28,11 +28,11 @@
 - **Face ID 登入**：每台裝置各自的 Passkey，可單獨撤銷；新裝置用 6 位數配對碼加入；登入紀錄與新裝置提醒
 - **系統狀態**：鏡頭與串流伺服器狀態、異常次數、硬碟用量，可遠端重新啟動鏡頭
 - **外出觀看**：透過 Tailscale 私人網路，不需要開路由器的 Port，也不暴露在網際網路上
-- **跨平台**：同一份 Flutter 程式碼，iPhone 用 Safari 網頁版（可加入主畫面），Android 可編成 APK
+- **跨平台**：同一份 Flutter 程式碼，iPhone 用 Safari 網頁版（可加入主畫面），Android 可編成 APK（使用相同的 App 圖示）
 
 ## 介面介紹
 
-App 下方有三個分頁，右上角是連線狀態和設定。連不到電腦時，上方會出現提示和最後連線時間。
+App 下方的浮動選單有四個分頁：**即時、錄影、截圖、事件**；即時分頁的標題是 App 圖示，右上角是連線狀態和設定。連不到電腦時，上方會出現提示和最後連線時間。
 
 ### 即時
 
@@ -59,19 +59,12 @@ App 下方有三個分頁，右上角是連線狀態和設定。連不到電腦�
 
 格狀顯示所有截圖，點開可以雙指縮放，右上角可以存到照片或刪除（會先確認）。
 
-### 登入
-
-網頁版會自動連到開啟它的電腦，不用填位址。
-
-- **已設定 Face ID 的裝置**：按「使用 Face ID 登入」。登入有效 24 小時，到期再刷一次。
-- **第一次使用的裝置**：在已登入的裝置按「設定 → 產生配對碼」，新裝置輸入 6 位數；
-  或貼上電腦 `server/config.json` 裡的 token。設定好 Face ID 之後，手機上不會保存 token。
-
 ### 事件
 
 App 開著的時候，電腦會辨識畫面和聲音，有狀況時畫面下方會跳出提醒（例如「偵測到：人（門口）· 92%」、
 「聽到：玻璃破裂 · 71%」），點「查看」可以看框出目標的圖片。**同一種事件 1 分鐘內只通知一次**
 （「人」和「狗叫」各自計算），期間的事件仍會記錄在「事件」分頁，標示「未通知」。左滑可以刪除單筆。
+辨識紀錄和圖片保留 14 天。
 
 > 辨識只在 **App 開著並連上電腦**時進行；所有 App 都關掉（或 iPhone 切到背景）約 20 秒後就會停止，鏡頭也回到待機。
 
@@ -81,6 +74,14 @@ App 開著的時候，電腦會辨識畫面和聲音，有狀況時畫面下方�
 - **偵測區域**：在目前的畫面上點出多邊形，每個區域可以選要偵測的種類；人、動物或車輛的「腳下位置」在區域內才會通知。沒有區域時偵測整個畫面
 - 選擇要辨識的聲音、聲音門檻（預設 45%）
 - 開關「鏡頭被遮住」（畫面持續 3 秒變暗、一片同色或變模糊）
+
+### 登入
+
+網頁版會自動連到開啟它的電腦，不用填位址。
+
+- **已設定 Face ID 的裝置**：按「使用 Face ID 登入」。登入有效 24 小時，到期再刷一次。
+- **第一次使用的裝置**：在已登入的裝置按「設定 → 產生配對碼」，新裝置輸入 6 位數；
+  或貼上電腦 `server/config.json` 裡的 token。設定好 Face ID 之後，手機上不會保存 token。
 
 ### 設定（右上角齒輪）
 
@@ -130,7 +131,7 @@ flowchart LR
 - **錄影**：按下錄影後，Node 啟動 FFmpeg 從 MediaMTX 讀 RTSP 寫檔。停止時整理成 MP4、產生縮圖、寫入 SQLite，並用 WebSocket 通知 App。
 - **截圖**：Node 用 FFmpeg 從 RTSP 抓一張畫面，產生原圖和縮圖。
 - **辨識**：App 的 WebSocket 連上後，Node 啟動辨識程式並讓鏡頭保持開啟。辨識程式從 MediaMTX 讀畫面（960×540、每秒 5 張）和聲音（16 kHz），有結果時存一張標註圖片並回報；Node 依種類做 1 分鐘冷卻、寫入 SQLite，再用 WebSocket 推給 App。
-- **狀態同步**：App 開一條 WebSocket，接收鏡頭上下線、錄影開始/停止/完成、截圖完成等事件。
+- **狀態同步**：App 開一條 WebSocket，接收鏡頭上下線、錄影開始/停止/完成、截圖完成、辨識結果等事件。
 
 ## 資安設計
 
@@ -151,7 +152,7 @@ flowchart LR
 
 ```
 ├─ server/          Node.js 控制服務（詳見 server/README.md）
-│  ├─ src/          api.ts、stream/（擷取、MediaMTX）、media/（錄影、截圖）、security.ts …
+│  ├─ src/          api.ts、stream/（擷取、MediaMTX）、media/（錄影、截圖）、detect/（辨識程式管理）、security.ts …
 │  └─ config.example.json
 ├─ app/             Flutter App（詳見 app/README.md）
 ├─ detector/        Python 辨識程式（模型與 .venv 另外安裝，詳見 detector/README.md）
@@ -169,9 +170,9 @@ flowchart LR
 
 ## 安裝與部署
 
-需求：Windows 10/11、NVIDIA 顯示卡（驅動需支援所用 FFmpeg 的 NVENC 版本；沒有的話把 `camera.encoder` 改成 `x264`）、USB 鏡頭。
+需求：Windows 10/11、NVIDIA 顯示卡（驅動需支援所用 FFmpeg 的 NVENC 版本；沒有的話把 `camera.encoder` 改成 `x264`）、USB 鏡頭；要用辨識功能另需 Python 3.10 以上（辨識在 CPU 上執行，不需要顯示卡）。
 
-1. **安裝工具**：Node.js 20、[FFmpeg](https://www.gyan.dev/ffmpeg/builds/)（加入 PATH）、Flutter SDK（只有要編 App 時才需要）
+1. **安裝工具**：Node.js 20、[FFmpeg](https://www.gyan.dev/ffmpeg/builds/)（加入 PATH）、Flutter SDK（只有要編 App 時才需要）、Python 3.10+（只有要用辨識時才需要）
 2. **下載 MediaMTX**：把 [Windows 版](https://github.com/bluenviron/mediamtx/releases) 的 `mediamtx.exe` 放到 `mediamtx/`
 3. **伺服器**
    ```bash
@@ -198,11 +199,17 @@ flowchart LR
    ```bash
    scripts\setup-firewall.ps1
    ```
-8. **辨識程式**（可選）：需要 Python 3.10 以上，安裝 Python 套件並下載模型（約 145 MB），完成後重新啟動伺服器
+8. **辨識程式**（可選）：建立 `detector\.venv`、安裝 Python 套件並下載模型（約 145 MB），完成後重新啟動伺服器。沒有安裝時其他功能照常運作
    ```bash
-   scripts\setup-detector.ps1
+   powershell -ExecutionPolicy Bypass -File scripts\setup-detector.ps1
    ```
 9. **手機**：Safari 開 `https://<電腦名稱>.<tailnet>.ts.net`，貼上 `server/config.json` 裡的 token 並設定 Face ID，再「加入主畫面」
+10. **Android App**（可選）：編好的 APK 在 `app\build\app\outputs\flutter-apk\`，一般手機安裝 `app-arm64-v8a-release.apk`
+    ```bash
+    cd app
+    flutter build apk --release --split-per-abi
+    ```
+    如果出現「Plugin directory does not exist」，先執行 `flutter pub get` 和 `android\gradlew.bat --stop` 再編一次
 
 ## 已知限制與規劃
 
