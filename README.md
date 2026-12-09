@@ -23,6 +23,7 @@
 - **畫質切換**：`1080p · 30fps`（4 Mbps）或 `720p · 15fps`（1.2 Mbps），使用 NVIDIA NVENC 硬體編碼
 - **手動錄影**：MP4（H.264 + AAC），可設定 5 分鐘～1 小時自動停止，每 30 分鐘自動分檔，斷電也救得回來
 - **截圖**：一鍵擷取當下畫面（約 1 秒）
+- **辨識與通知**：App 開著時，辨識畫面中的人、動物、車輛（可畫偵測區域），以及玻璃破裂、狗叫、嬰兒哭、尖叫、煙霧警報器、敲門聲，鏡頭被遮住也會提醒；同一種事件 1 分鐘只通知一次，通知附上框出目標的圖片
 - **回放**：錄影列表與播放器（加星號、依日期跳轉、多選刪除）、截圖格狀瀏覽，可存到 iPhone 照片
 - **Face ID 登入**：每台裝置各自的 Passkey，可單獨撤銷；新裝置用 6 位數配對碼加入；登入紀錄與新裝置提醒
 - **系統狀態**：鏡頭與串流伺服器狀態、異常次數、硬碟用量，可遠端重新啟動鏡頭
@@ -66,11 +67,26 @@ App 下方有三個分頁，右上角是連線狀態和設定。連不到電腦�
 - **第一次使用的裝置**：在已登入的裝置按「設定 → 產生配對碼」，新裝置輸入 6 位數；
   或貼上電腦 `server/config.json` 裡的 token。設定好 Face ID 之後，手機上不會保存 token。
 
+### 事件
+
+App 開著的時候，電腦會辨識畫面和聲音，有狀況時畫面下方會跳出提醒（例如「偵測到：人（門口）· 92%」、
+「聽到：玻璃破裂 · 71%」），點「查看」可以看框出目標的圖片。**同一種事件 1 分鐘內只通知一次**
+（「人」和「狗叫」各自計算），期間的事件仍會記錄在「事件」分頁，標示「未通知」。左滑可以刪除單筆。
+
+> 辨識只在 **App 開著並連上電腦**時進行；所有 App 都關掉（或 iPhone 切到背景）約 20 秒後就會停止，鏡頭也回到待機。
+
+「事件」分頁上方的調整圖示（或 設定 → 辨識設定）可以：
+
+- 分別開關人、動物、車輛，調整信心度門檻（預設人 60%、動物 50%、車輛 60%）
+- **偵測區域**：在目前的畫面上點出多邊形，每個區域可以選要偵測的種類；人、動物或車輛的「腳下位置」在區域內才會通知。沒有區域時偵測整個畫面
+- 選擇要辨識的聲音、聲音門檻（預設 45%）
+- 開關「鏡頭被遮住」（畫面持續 3 秒變暗、一片同色或變模糊）
+
 ### 設定（右上角齒輪）
 
 - 目前的登入方式；用 token 登入的裝置可以「改用 Face ID 登入」
 - 已設定 Face ID 的裝置（最近使用時間、IP），可以單獨撤銷
-- 產生配對碼、系統狀態（可重新啟動鏡頭）、登入紀錄、登出
+- 辨識設定、產生配對碼、系統狀態（可重新啟動鏡頭）、登入紀錄、登出
 
 右上角的雲朵圖示代表即時事件連線（WebSocket）是否正常。其他裝置登入或加入時，App 會跳出提醒。
 
@@ -83,7 +99,8 @@ flowchart LR
     CAP -- RTSP 127.0.0.1 --> MTX[MediaMTX<br/>串流伺服器]
     MTX -- RTSP --> REC[FFmpeg recorder<br/>→ MP4]
     MTX -- RTSP --> SNAP[FFmpeg snapshot<br/>→ JPG]
-    NODE[Node.js 控制服務<br/>Fastify + SQLite] -. 管理/監控 .-> CAP & MTX & REC & SNAP
+    MTX -- RTSP --> DET[Python 辨識程式<br/>D-FINE + YAMNet]
+    NODE[Node.js 控制服務<br/>Fastify + SQLite] -. 管理/監控 .-> CAP & MTX & REC & SNAP & DET
     MTX -. 驗證請求 .-> NODE
   end
   subgraph TS["Tailscale 私人網路（WireGuard 加密）"]
@@ -101,6 +118,7 @@ flowchart LR
 | 擷取 | FFmpeg（DirectShow → NVENC H.264 / Opus） | 讀 USB 鏡頭與麥克風，編碼後推到 MediaMTX。用電腦時鐘標時間戳，修正鏡頭實際幀率不穩造成的延遲累積和音畫不同步 |
 | 串流 | [MediaMTX](https://github.com/bluenviron/mediamtx) | 一路輸入、多路輸出：WebRTC 給手機，RTSP 給錄影與截圖。驗證交給 Node 服務 |
 | 控制服務 | Node.js 20 + TypeScript、Fastify 5、better-sqlite3、pino | 啟動並監控所有子程序（掛掉自動重啟）、REST API、WebSocket 即時事件、錄影/截圖索引、提供網頁版、轉送 WHEP |
+| 辨識 | Python、ONNX Runtime、OpenCV；D-FINE-S（物件）、YAMNet（聲音） | 有 App 連線時才執行：移動偵測 → 物件辨識、區域判斷；聲音事件；鏡頭遮擋。結果交給 Node 做 1 分鐘冷卻並推播（詳見 [detector/README.md](detector/README.md)） |
 | 錄影 | FFmpeg | 先寫 fragmented MP4（斷電可救），停止後轉成 faststart MP4（AAC 音訊，手機可直接播放）並產生縮圖 |
 | App | Flutter 3（Dart）、Riverpod、flutter_webrtc、dio、video_player | 一份程式碼：網頁版（iPhone）、Android；之後有 Mac 也能編 iOS 原生 App |
 | 遠端連線 | Tailscale + `tailscale serve` | 私人網路與 HTTPS 憑證，不需要開 Port 或固定 IP |
@@ -111,6 +129,7 @@ flowchart LR
 - **即時畫面**：App 透過 HTTPS 送出 WebRTC offer 到 `/api/live/whep`。Node 驗證 token 後轉給 MediaMTX，影音資料則經 Tailscale 由 MediaMTX 直接送到手機。
 - **錄影**：按下錄影後，Node 啟動 FFmpeg 從 MediaMTX 讀 RTSP 寫檔。停止時整理成 MP4、產生縮圖、寫入 SQLite，並用 WebSocket 通知 App。
 - **截圖**：Node 用 FFmpeg 從 RTSP 抓一張畫面，產生原圖和縮圖。
+- **辨識**：App 的 WebSocket 連上後，Node 啟動辨識程式並讓鏡頭保持開啟。辨識程式從 MediaMTX 讀畫面（960×540、每秒 5 張）和聲音（16 kHz），有結果時存一張標註圖片並回報；Node 依種類做 1 分鐘冷卻、寫入 SQLite，再用 WebSocket 推給 App。
 - **狀態同步**：App 開一條 WebSocket，接收鏡頭上下線、錄影開始/停止/完成、截圖完成等事件。
 
 ## 資安設計
@@ -121,7 +140,7 @@ flowchart LR
 | 傳輸 | `tailscale serve` 提供有效的 HTTPS 憑證；API、WebRTC 信令、RTSP、MediaMTX API 都只綁定 `127.0.0.1`，對外只開影音埠 8189（只限 Tailscale） |
 | 驗證 | iPhone 用 Face ID（Passkey）登入，取得 24 小時的登入憑證（伺服器只存雜湊），手機不保存主 token；每台裝置可單獨撤銷。電腦本機和 Android 用主 token。全部使用 timing-safe 比對 |
 | 新裝置 | 需要主 token 或已登入裝置產生的一次性 6 位數配對碼（5 分鐘有效），新裝置加入、登入、主 token 從新位址使用都會記錄並提醒 |
-| 隱私 | 沒人看、沒在錄影時鏡頭和麥克風是關閉的 |
+| 隱私 | 沒人看、沒在錄影、沒有 App 開著時，鏡頭和麥克風是關閉的；辨識完全在電腦本機執行，不會上傳畫面或聲音 |
 | 媒體網址 | 圖片、影片、WebSocket 用 HMAC-SHA256 簽章網址（綁定路徑、只限 GET、有效期限），**token 永遠不出現在網址裡** |
 | 即時串流 | MediaMTX 把每次讀取/推流都交給 Node 驗證：本機程序可推流，遠端只能讀取 `cam`，而且必須帶 token |
 | 暴力破解 | 同一 IP 10 分鐘內失敗 10 次，封鎖 15 分鐘 |
@@ -135,12 +154,14 @@ flowchart LR
 │  ├─ src/          api.ts、stream/（擷取、MediaMTX）、media/（錄影、截圖）、security.ts …
 │  └─ config.example.json
 ├─ app/             Flutter App（詳見 app/README.md）
+├─ detector/        Python 辨識程式（模型與 .venv 另外安裝，詳見 detector/README.md）
 ├─ mediamtx/        mediamtx.yml（執行檔請另外下載）
 ├─ scripts/
 │  ├─ start-server.ps1      手動啟動伺服器（Ctrl+C 停止）
 │  ├─ start-server.cmd      同上，可直接雙擊執行
 │  ├─ install-service.ps1   （可選）安裝成 Windows 服務（NSSM）
 │  ├─ setup-firewall.ps1    防火牆規則（只允許 Tailscale）
+│  ├─ setup-detector.ps1    安裝辨識程式（Python 套件與模型）
 │  └─ set-config.mjs        修改 config.json（不會顯示 token）
 ├─ docs/            README 用的截圖
 └─ storage/         錄影、截圖、資料庫、log（執行時產生，不進版控）
@@ -177,11 +198,16 @@ flowchart LR
    ```bash
    scripts\setup-firewall.ps1
    ```
-8. **手機**：Safari 開 `https://<電腦名稱>.<tailnet>.ts.net`，貼上 `server/config.json` 裡的 token 並設定 Face ID，再「加入主畫面」
+8. **辨識程式**（可選）：需要 Python 3.10 以上，安裝 Python 套件並下載模型（約 145 MB），完成後重新啟動伺服器
+   ```bash
+   scripts\setup-detector.ps1
+   ```
+9. **手機**：Safari 開 `https://<電腦名稱>.<tailnet>.ts.net`，貼上 `server/config.json` 裡的 token 並設定 Face ID，再「加入主畫面」
 
 ## 已知限制與規劃
 
 - iPhone 目前使用網頁版。要做 iOS 原生 App 需要 Mac + Xcode，程式碼已經支援
-- 錄影只有手動模式（刻意不常駐使用顯卡做偵測）
+- 錄影只有手動模式；辨識只在 App 開著時進行，App 關掉就不會辨識，也收不到通知（沒有背景推播）
+- 鏡頭對著會變化的東西（例如螢幕）時，移動偵測會一直觸發，物件辨識會持續佔用約 1–2 個 CPU 核心
 - Android APK 目前用 debug 金鑰簽署，正式散布前要換成自己的 release keystore
 - 設計給單一使用者，沒有多帳號與權限管理

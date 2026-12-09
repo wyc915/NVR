@@ -15,6 +15,10 @@ export interface SupervisorOptions {
   gracefulStop?: (child: ChildProcess) => void;
   /** Extra environment variables. */
   env?: Record<string, string>;
+  /** Every stdout line (otherwise stdout is only logged at debug level). */
+  onStdoutLine?: (line: string) => void;
+  /** Working directory of the process. */
+  cwd?: string;
 }
 
 /**
@@ -70,6 +74,14 @@ export class Supervisor extends EventEmitter {
     });
   }
 
+  /** Write to the running process's stdin; false if it isn't running. */
+  write(data: string): boolean {
+    const c = this.child;
+    if (!c?.stdin || c.stdin.destroyed) return false;
+    c.stdin.write(data);
+    return true;
+  }
+
   async restart(): Promise<void> {
     await this.stop();
     this.backoffMs = 1000;
@@ -86,15 +98,19 @@ export class Supervisor extends EventEmitter {
     const child = spawn(command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      cwd: this.opts.cwd,
       env: this.opts.env ? { ...process.env, ...this.opts.env } : process.env,
     });
     this.child = child;
     this.startedAt = startedAt;
     const onLine = (l: string) => log.debug({ proc: name }, l);
-    const out = tailLines(child.stdout, 10, onLine);
+    const onOut = this.opts.onStdoutLine;
+    const out = tailLines(child.stdout, 10, onOut ?? onLine);
+    child.stdin?.on('error', () => {}); // EPIPE when the process dies; handled by 'close'
     const err = tailLines(child.stderr, 10, onLine);
     this.tail = [];
     if (child.pid) registry.add(child.pid, command);
+    this.emit('spawn');
 
     let ended = false;
     const onEnd = (code: number | null, spawnErr?: Error) => {

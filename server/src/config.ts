@@ -58,6 +58,18 @@ export interface Config {
     maxSegmentMinutes: number;
     audioBitrate: string;
   };
+  detector: {
+    /** Python of the detector's virtual environment (detector/.venv). */
+    python: string;
+    script: string;
+    modelsDir: string;
+    /** "cpu" (default) or "dml" (DirectML; D-FINE gives wrong results with it on some GPUs). */
+    provider: 'cpu' | 'dml';
+    /** Stop detecting this long after the last app disconnected. */
+    idleSeconds: number;
+    /** Delete event images and log entries older than this. */
+    keepDays: number;
+  };
   auth: {
     /** Passkey (Face ID) login: how long a session lasts before Face ID is asked again. */
     sessionHours: number;
@@ -93,6 +105,7 @@ export function loadConfig(): Config {
     camera: { ...example.camera, ...user.camera },
     recording: { ...example.recording, ...user.recording },
     auth: { ...example.auth, ...user.auth },
+    detector: { ...example.detector, ...user.detector },
   };
   if (!raw.token || raw.token.length < 24) {
     throw new Error(`"token" in ${file} must be at least 24 characters (delete it to generate one)`);
@@ -111,5 +124,11 @@ export function loadConfig(): Config {
     mediamtxConfig: abs(raw.mediamtxConfig),
     storageDir: abs(raw.storageDir),
     webDir: abs(raw.webDir),
+    detector: {
+      ...raw.detector,
+      python: abs(raw.detector.python),
+      script: abs(raw.detector.script),
+      modelsDir: abs(raw.detector.modelsDir),
+    },
   };
 }

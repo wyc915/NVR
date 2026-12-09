@@ -7,7 +7,8 @@ import path from 'node:path';
 import { PRESETS, type Config, type PresetName } from './config.js';
 import type { Auth, AuthContext } from './auth.js';
 import type { Db } from './db.js';
-import { recordingDto, snapshotDto } from './dto.js';
+import { OBJECT_KINDS, SOUND_TYPES, type DetectSettings, type Detector } from './detect/detector.js';
+import { detectionDto, recordingDto, snapshotDto } from './dto.js';
 import { AUTH_EVENTS, type EventBus } from './events.js';
 import type { Logger } from './log.js';
 import { diskUsage, removeFile, toAbs } from './media/files.js';
@@ -17,6 +18,7 @@ import { FailureLimiter, isLoopback, NetworkAllowlist, safeEqual, UrlSigner } fr
 import type { Capture } from './stream/capture.js';
 import type { MediaMtx } from './stream/mediamtx.js';
 import { HttpError } from './util/errors.js';
+import { run } from './util/proc.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -34,6 +36,7 @@ export interface ApiDeps {
   capture: Capture;
   recorder: Recorder;
   snapshots: Snapshots;
+  detector: Detector;
   log: Logger;
 }
 
@@ -66,7 +69,7 @@ type ListQuery = { limit: number; before?: number };
 type IdParams = { id: string };
 
 export async function buildApi(deps: ApiDeps) {
-  const { cfg, auth, mtx, db, bus, capture, recorder, snapshots, log } = deps;
+  const { cfg, auth, mtx, db, bus, capture, recorder, snapshots, detector, log } = deps;
   // Fastify's own logging (per-request lines) only at warn level; our modules log via `log`.
   const app = Fastify({
     loggerInstance: log.child({ mod: 'http' }, { level: 'warn' }),
@@ -460,6 +463,7 @@ export async function buildApi(deps: ApiDeps) {
     camera: capture.info,
     mediamtx: mtx.info,
     recording: recorder.status,
+    detector: detector.info,
     disk: await diskUsage(cfg.storageDir),
     media: db.mediaStats(),
     events: db.listEventsExceptTypes(AUTH_EVENTS, 20).map((e) => ({
@@ -486,6 +490,112 @@ export async function buildApi(deps: ApiDeps) {
     return { revoked: req.params.id };
   });
 
+  // --- detection (objects, sounds, camera blocked) ---
+  const kindSettings = {
+    type: 'object',
+    required: ['enabled', 'threshold'],
+    properties: { enabled: { type: 'boolean' }, threshold: { type: 'number', minimum: 0.3, maximum: 0.95 } },
+  } as const;
+  const detectSettingsSchema = {
+    type: 'object',
+    required: ['enabled', 'kinds', 'sound', 'tamper', 'zones'],
+    properties: {
+      enabled: { type: 'boolean' },
+      kinds: {
+        type: 'object',
+        required: [...OBJECT_KINDS],
+        properties: Object.fromEntries(OBJECT_KINDS.map((k) => [k, kindSettings])),
+      },
+      sound: {
+        type: 'object',
+        required: ['enabled', 'threshold', 'types'],
+        properties: {
+          enabled: { type: 'boolean' },
+          threshold: { type: 'number', minimum: 0.1, maximum: 0.9 },
+          types: { type: 'array', maxItems: 20, items: { type: 'string', enum: Object.keys(SOUND_TYPES) } },
+        },
+      },
+      tamper: { type: 'object', required: ['enabled'], properties: { enabled: { type: 'boolean' } } },
+      zones: {
+        type: 'array',
+        maxItems: 10,
+        items: {
+          type: 'object',
+          required: ['name', 'points', 'kinds'],
+          properties: {
+            id: { type: 'string', maxLength: 40 },
+            name: { type: 'string', maxLength: 20 },
+            points: {
+              type: 'array',
+              minItems: 3,
+              maxItems: 20,
+              items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number', minimum: 0, maximum: 1 } },
+            },
+            kinds: { type: 'array', maxItems: 3, items: { type: 'string', enum: [...OBJECT_KINDS] } },
+          },
+        },
+      },
+    },
+  } as const;
+
+  app.get('/api/detect/settings', async () => detector.getSettings());
+  app.put<{ Body: DetectSettings }>('/api/detect/settings', { schema: { body: detectSettingsSchema } }, async (req) =>
+    detector.setSettings(req.body),
+  );
+  app.get('/api/detect/status', async () => detector.info);
+
+  // Current camera picture (for drawing zones), not saved anywhere.
+  app.get('/api/detect/frame', async (_req, reply) => {
+    if (!(await capture.ensure())) throw new HttpError(503, 'camera stream is offline');
+    const tmp = path.join(cfg.storageDir, `frame-${process.pid}-${Date.now()}.jpg`);
+    try {
+      const r = await run(
+        cfg.ffmpegPath,
+        [
+          '-hide_banner', '-loglevel', 'error', '-y',
+          '-analyzeduration', '0', '-probesize', '32768', '-fflags', 'nobuffer',
+          '-rtsp_transport', 'tcp', '-timeout', '5000000',
+          '-i', cfg.rtspUrl, '-an', '-vf', 'scale=960:540', '-frames:v', '1', '-q:v', '4', tmp,
+        ],
+        15_000,
+      );
+      if (r.code !== 0) throw new HttpError(500, 'frame capture failed');
+      const buf = await fs.promises.readFile(tmp);
+      return reply.type('image/jpeg').header('Cache-Control', 'no-store').send(buf);
+    } finally {
+      await fs.promises.rm(tmp, { force: true });
+    }
+  });
+
+  app.get<{ Querystring: ListQuery & { notified?: boolean } }>(
+    '/api/detections',
+    {
+      schema: {
+        querystring: { ...listQuery, properties: { ...listQuery.properties, notified: { type: 'boolean' } } },
+      },
+    },
+    async (req) => db.listDetections(req.query.limit, req.query.before, req.query.notified === true).map(detectionDto),
+  );
+
+  const getDetection = (id: string) => {
+    const row = db.getDetection(id);
+    if (!row) throw new HttpError(404, 'detection not found');
+    return row;
+  };
+
+  app.get<{ Params: IdParams }>('/api/detections/:id/image', { schema: { params: idParams } }, (req, reply) => {
+    const row = getDetection(req.params.id);
+    if (!row.image_path) throw new HttpError(404, 'no image');
+    return reply.sendFile(row.image_path);
+  });
+
+  app.delete<{ Params: IdParams }>('/api/detections/:id', { schema: { params: idParams } }, async (req) => {
+    if (!(await detector.remove(req.params.id))) throw new HttpError(404, 'detection not found');
+    return { deleted: req.params.id };
+  });
+
+  app.delete('/api/detections', async () => ({ deleted: await detector.clear() }));
+
   // --- event log ---
   app.get<{ Querystring: ListQuery }>('/api/events', { schema: { querystring: listQuery } }, async (req) =>
     db.listEvents(req.query.limit, req.query.before).map((e) => ({
@@ -501,6 +611,8 @@ export async function buildApi(deps: ApiDeps) {
 
   // --- live events over WebSocket: first message is {type:"hello", status}, then every bus event ---
   app.get('/api/ws', { websocket: true }, (socket, req) => {
+    // Detection runs while at least one app is connected.
+    const leave = detector.clientConnected();
     const off = bus.on((ev) => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(ev));
     });
@@ -511,6 +623,7 @@ export async function buildApi(deps: ApiDeps) {
     }
     socket.on('close', () => {
       off();
+      leave();
       if (typeof sid === 'string') {
         sockets.get(sid)?.delete(socket);
         if (sockets.get(sid)?.size === 0) sockets.delete(sid);

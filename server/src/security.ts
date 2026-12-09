@@ -59,7 +59,8 @@ export function safeEqual(given: string, expected: string): boolean {
  *
  * A signature is bound to one path, is GET-only, and expires (max 24h ahead).
  */
-const SIGNABLE_PATHS = /^\/api\/(?:(?:recordings|snapshots)\/[0-9a-f-]{36}\/(?:file|thumb)|ws)$/;
+const SIGNABLE_PATHS =
+  /^\/api\/(?:(?:recordings|snapshots)\/[0-9a-f-]{36}\/(?:file|thumb)|detections\/[0-9a-f-]{36}\/image|ws)$/;
 const MAX_TTL_S = 24 * 3600;
 const CLOCK_SKEW_S = 300;
 

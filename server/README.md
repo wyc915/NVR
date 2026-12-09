@@ -44,6 +44,10 @@ npm run typecheck
 | `camera.defaultPreset` | 第一次啟動的畫質，之後會記住 App 最後選的 |
 | `recording.maxSegmentMinutes` | 單一錄影檔最長幾分鐘，超過自動接下一個檔案 |
 | `storageDir` | 錄影、截圖、資料庫存放位置 |
+| `detector.python` / `script` / `modelsDir` | 辨識程式的 Python（`detector/.venv`）、程式與模型位置 |
+| `detector.provider` | `cpu`（預設）或 `dml`（DirectML；D-FINE 在部分顯示卡上結果錯誤，不建議） |
+| `detector.idleSeconds` | 最後一個 App 斷線後幾秒停止辨識（預設 20） |
+| `detector.keepDays` | 辨識紀錄與圖片保留天數（預設 14） |
 
 畫質預設在 `src/config.ts` 的 `PRESETS`：
 
@@ -94,7 +98,13 @@ npm run typecheck
 | GET | `/api/snapshots/:id` / `/file` / `/thumb` | 截圖資訊 / 原圖 / 縮圖 |
 | DELETE | `/api/snapshots/:id` | 刪除截圖 |
 | GET | `/api/events?limit=&before=` | 事件紀錄（鏡頭上下線、錄影開始/停止） |
-| GET | `/api/system` | 系統狀態：鏡頭/MediaMTX 程序、異常次數、硬碟與媒體用量、最近事件 |
+| GET | `/api/system` | 系統狀態：鏡頭/MediaMTX/辨識程序、異常次數、硬碟與媒體用量、最近事件 |
+| GET / PUT | `/api/detect/settings` | 辨識設定（種類開關與門檻、聲音、鏡頭遮擋、區域），PUT 送完整設定 |
+| GET | `/api/detect/status` | 辨識是否安裝、執行中、連線中的 App 數、每秒張數與辨識耗時 |
+| GET | `/api/detect/frame` | 目前畫面（JPEG 960×540，不存檔），給 App 畫區域用 |
+| GET | `/api/detections?limit=&before=&notified=true` | 辨識紀錄（新到舊；`notified` 只列有通知的） |
+| GET | `/api/detections/:id/image` | 標註後的圖片 |
+| DELETE | `/api/detections/:id` / `/api/detections` | 刪除單筆／全部 |
 | POST | `/api/camera/restart` | 重新啟動鏡頭擷取（待機中不動作） |
 | POST | `/api/auth/public/login/options` → `/verify` | Face ID 登入（不需 token，需 `Origin`） |
 | POST | `/api/auth/public/register/options` → `/verify` | 註冊 Face ID：帶主 token／登入憑證，或 body 的 `pairCode` |
@@ -104,7 +114,7 @@ npm run typecheck
 | GET | `/api/auth/history` | 登入紀錄（最近 50 筆） |
 | GET | `/api/devices` | 已設定 Face ID 的裝置 |
 | DELETE | `/api/devices/:id` | 撤銷裝置 |
-| WS | `/api/ws?exp=&sig=` | 即時事件，第一則是 `{"type":"hello","status":{...}}` |
+| WS | `/api/ws?exp=&sig=` | 即時事件，第一則是 `{"type":"hello","status":{...}}`。有 App 連著時才會執行辨識 |
 | POST | `/api/live/whep` | 即時畫面 WebRTC 連線（WHEP，body 是 SDP offer，回 201 + SDP answer），由本服務轉給 MediaMTX |
 | DELETE | `/api/live/whep/:session` | 結束即時畫面連線 |
 
@@ -133,15 +143,19 @@ iPhone 透過 `tailscale serve` 用 HTTPS 開啟（見專案根目錄 README）�
 { "type": "device.revoked", "deviceId": "...", "name": "iPhone", "ts": ... }
 { "type": "auth.login", "deviceId": "...", "name": "iPhone", "ip": "...", "ts": ... }
 { "type": "auth.token", "ip": "...", "ts": ... }      // 主 token 從新位址使用
+{ "type": "detection", "detection": { "id": "...", "kind": "person", "title": "偵測到：人（門口）· 92%",
+  "notified": true, "imageUrl": "/api/detections/<id>/image", "labels": ["人"], "zones": ["門口"], ... }, "ts": ... }
+{ "type": "detector.state", "running": true, "ts": ... }
 ```
 
-之後的動態偵測會用同一個事件匯流排（`src/events.ts`）發出 `motion.*` 事件。
+`detection` 的 `notified: false` 代表同一種事件 1 分鐘內已經通知過，只記錄不提醒。
 
 ## 儲存結構
 
 ```
 storage/
-├─ nvr.db                      SQLite：錄影/截圖索引、事件、設定
+├─ nvr.db                      SQLite：錄影/截圖索引、事件、辨識紀錄、設定
+├─ detections/2026-12-09/      辨識事件的標註圖片（保留 detector.keepDays 天）
 ├─ pids.json                   子程序 PID（當掉重啟時用來清掉殘留程序）
 ├─ recordings/2026-11-14/
 │   ├─ 2026-11-14_10-35-00.mp4  錄影（faststart MP4）

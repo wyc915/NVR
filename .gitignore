@@ -19,3 +19,8 @@ mediamtx/*
 *.log
 Thumbs.db
 desktop.ini
+
+# Detector: Python venv and downloaded models (see detector/README.md)
+detector/.venv/
+detector/models/
+__pycache__/

@@ -38,6 +38,15 @@
     "audioBitrate": "96k"
   },
 
+  "detector": {
+    "python": "../detector/.venv/Scripts/python.exe",
+    "script": "../detector/detector.py",
+    "modelsDir": "../detector/models",
+    "provider": "cpu",
+    "idleSeconds": 20,
+    "keepDays": 14
+  },
+
   "auth": {
     "sessionHours": 24,
     "origins": []

@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../core/api.dart';
+import '../../core/detection.dart';
 import '../../core/models.dart';
 import '../../core/settings.dart';
 import '../../state/status.dart';
 import '../../state/ui.dart';
 import '../../widgets/app_logo.dart';
+import '../events/events_page.dart';
 import '../live/live_page.dart';
 import '../recordings/recordings_page.dart';
 import '../settings/settings_page.dart';
@@ -25,7 +28,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   var _tab = 0;
   StreamSubscription<Map<String, dynamic>>? _events;
 
-  static const _titles = ['即時影像', '錄影', '截圖'];
+  static const _titles = ['即時影像', '錄影', '截圖', '事件'];
 
   @override
   void initState() {
@@ -41,9 +44,75 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   void _openSettings() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
 
-  /// Security alert: another device logged in / was added, or the API token was used from a new address.
   void _onEvent(Map<String, dynamic> raw) {
-    if (!AuthEvent.types.contains(raw['type']) || !mounted) return;
+    if (!mounted) return;
+    if (raw['type'] == 'detection') return _onDetection(Detection.fromJson(raw['detection'] as Map<String, dynamic>));
+    _onAuthEvent(raw);
+  }
+
+  /// Detection alert. The server already limits each kind to one alert per minute.
+  void _onDetection(Detection d) {
+    if (!d.notified) return;
+    final api = ref.read(apiProvider);
+    final scheme = Theme.of(context).colorScheme;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          behavior: SnackBarBehavior.floating,
+          persist: false,
+          duration: const Duration(seconds: 8),
+          backgroundColor: scheme.errorContainer,
+          content: Row(
+            children: [
+              if (d.imageUrl != null && api != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Image.network(
+                      api.mediaUrl(d.imageUrl!),
+                      width: 72,
+                      height: 40,
+                      fit: BoxFit.cover,
+                      cacheWidth: 216,
+                      errorBuilder: (_, _, _) => const SizedBox(width: 72, height: 40),
+                    ),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Icon(detectionIcon(d.kind), color: scheme.onErrorContainer),
+                ),
+              Expanded(
+                child: Text(
+                  d.title,
+                  style: TextStyle(color: scheme.onErrorContainer, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          action: d.imageUrl == null
+              ? SnackBarAction(
+                  label: '事件',
+                  textColor: scheme.onErrorContainer,
+                  onPressed: () => setState(() => _tab = 3),
+                )
+              : SnackBarAction(
+                  label: '查看',
+                  textColor: scheme.onErrorContainer,
+                  onPressed: () =>
+                      Navigator.of(context)
+                          .push(MaterialPageRoute<void>(builder: (_) => DetectionViewerPage(detection: d))),
+                ),
+        ),
+      );
+  }
+
+  /// Security alert: another device logged in / was added, or the API token was used from a new address.
+  void _onAuthEvent(Map<String, dynamic> raw) {
+    if (!AuthEvent.types.contains(raw['type'])) return;
     final me = ref.read(settingsProvider).value;
     final e = AuthEvent.fromJson(raw);
     if (e.deviceId != null && e.deviceId == me?.deviceId) return; // that was us
@@ -71,7 +140,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     final body = switch (_tab) {
       0 => const LivePage(),
       1 => const RecordingsPage(),
-      _ => const SnapshotsPage(),
+      2 => const SnapshotsPage(),
+      _ => const EventsPage(),
     };
 
     if (fullscreen) return Scaffold(backgroundColor: Colors.black, body: body);
@@ -119,6 +189,7 @@ class _Dock extends StatelessWidget {
     (Icons.videocam_outlined, Icons.videocam, '即時'),
     (Icons.video_library_outlined, Icons.video_library, '錄影'),
     (Icons.photo_library_outlined, Icons.photo_library, '截圖'),
+    (Icons.notifications_outlined, Icons.notifications, '事件'),
   ];
   static const _radius = BorderRadius.all(Radius.circular(26));
 

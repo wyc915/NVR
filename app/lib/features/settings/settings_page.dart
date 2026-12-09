@@ -11,6 +11,7 @@ import '../../core/models.dart';
 import '../../core/passkey.dart';
 import '../../core/settings.dart';
 import '../setup/setup_page.dart';
+import '../detect/detect_settings_page.dart';
 import 'system_page.dart';
 
 /// Signed-in devices (revoke), pairing codes for new devices, Face ID setup, logout.
@@ -148,6 +149,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       appBar: AppBar(title: const Text('設定')),
       body: ListView(
         children: [
+          ListTile(
+            leading: const Icon(Icons.radar),
+            title: const Text('辨識設定'),
+            subtitle: const Text('人、動物、車輛、聲音、鏡頭遮擋，偵測區域'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () =>
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const DetectSettingsPage())),
+          ),
           ListTile(
             leading: const Icon(Icons.computer),
             title: const Text('監控電腦'),

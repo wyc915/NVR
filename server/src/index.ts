@@ -4,6 +4,7 @@ import { buildApi } from './api.js';
 import { Auth } from './auth.js';
 import { isPresetName, loadConfig } from './config.js';
 import { Db } from './db.js';
+import { Detector } from './detect/detector.js';
 import { EventBus, PERSISTED_EVENTS } from './events.js';
 import { createLogger } from './log.js';
 import { Recorder } from './media/recorder.js';
@@ -16,7 +17,7 @@ async function main(): Promise<void> {
   const cfg = loadConfig();
   const log = createLogger(cfg.logLevel);
 
-  for (const d of ['', 'recordings', 'snapshots']) {
+  for (const d of ['', 'recordings', 'snapshots', 'detections']) {
     await fs.mkdir(path.join(cfg.storageDir, d), { recursive: true });
   }
 
@@ -39,15 +40,17 @@ async function main(): Promise<void> {
   const capture = new Capture(cfg, mtx, bus, log, registry, preset);
   const recorder = new Recorder(cfg, db, capture, bus, log, registry);
   const snapshots = new Snapshots(cfg, db, capture, bus, log);
+  const detector = new Detector(cfg, db, capture, bus, log.child({ mod: 'detect' }), registry);
 
   // The API must be up first: MediaMTX asks it to authorize every publish/read.
   const auth = new Auth(cfg, db, bus, log.child({ mod: 'auth' }));
-  const app = await buildApi({ cfg, auth, mtx, db, bus, capture, recorder, snapshots, log });
+  const app = await buildApi({ cfg, auth, mtx, db, bus, capture, recorder, snapshots, detector, log });
   await app.listen({ host: cfg.host, port: cfg.port });
 
   mtx.start();
   if (!(await mtx.waitApi(10_000))) log.warn('MediaMTX API not reachable yet, continuing');
   capture.start();
+  detector.start();
   await recorder.recoverOrphans();
   log.info(
     { api: `http://localhost:${cfg.port}/api`, live: `http://localhost:${cfg.webrtcPort}/${cfg.streamPath}`, preset },
@@ -62,6 +65,7 @@ async function main(): Promise<void> {
     try {
       await recorder.stop();
       await recorder.drain();
+      await detector.stop();
       await app.close();
       await capture.stop();
       await mtx.stop();

@@ -1,11 +1,11 @@
 import { EventEmitter } from 'node:events';
 import type { PresetName } from './config.js';
-import type { RecordingDto, SnapshotDto } from './dto.js';
+import type { DetectionDto, RecordingDto, SnapshotDto } from './dto.js';
 
 /**
  * Everything that happens in the system goes through this bus. The WebSocket
  * forwards all events to the app; selected ones are persisted to the events table.
- * Motion detection will publish `motion.*` events here later.
+ * Detection results arrive as `detection` events (stored in their own table).
  */
 export type NvrEvent =
   | { type: 'camera.online' }
@@ -21,7 +21,9 @@ export type NvrEvent =
   | { type: 'device.added'; deviceId: string; name: string; ip: string }
   | { type: 'device.revoked'; deviceId: string; name: string }
   | { type: 'auth.login'; deviceId: string; name: string; ip: string }
-  | { type: 'auth.token'; ip: string };
+  | { type: 'auth.token'; ip: string }
+  | { type: 'detection'; detection: DetectionDto }
+  | { type: 'detector.state'; running: boolean };
 
 export type NvrEventEnvelope = NvrEvent & { ts: number };
 

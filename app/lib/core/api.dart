@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'detection.dart';
 import 'models.dart';
 import 'settings.dart';
 
@@ -120,6 +121,47 @@ class NvrApi {
   }
 
   Future<void> restartCamera() => _dio.post<void>('/api/camera/restart');
+
+  // --- detection ---
+  Future<DetectSettings> detectSettings() async {
+    final r = await _dio.get<Map<String, dynamic>>('/api/detect/settings');
+    return DetectSettings.fromJson(r.data!);
+  }
+
+  Future<DetectSettings> saveDetectSettings(DetectSettings s) async {
+    final r = await _dio.put<Map<String, dynamic>>('/api/detect/settings', data: s.toJson());
+    return DetectSettings.fromJson(r.data!);
+  }
+
+  Future<DetectStatus> detectStatus() async {
+    final r = await _dio.get<Map<String, dynamic>>('/api/detect/status');
+    return DetectStatus.fromJson(r.data!);
+  }
+
+  /// Current camera picture (JPEG, 960×540) for drawing zones.
+  Future<List<int>> detectFrame() async {
+    final r = await _dio.get<List<int>>(
+      '/api/detect/frame',
+      options: Options(responseType: ResponseType.bytes, receiveTimeout: const Duration(seconds: 30)),
+    );
+    return r.data!;
+  }
+
+  Future<List<Detection>> detections({DateTime? before, int limit = 40, bool notifiedOnly = false}) async {
+    final r = await _dio.get<List<dynamic>>(
+      '/api/detections',
+      queryParameters: {
+        'limit': limit,
+        if (before != null) 'before': before.millisecondsSinceEpoch,
+        if (notifiedOnly) 'notified': true,
+      },
+    );
+    return r.data!.map((e) => Detection.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<void> deleteDetection(String id) => _dio.delete<void>('/api/detections/$id');
+
+  Future<void> clearDetections() => _dio.delete<void>('/api/detections');
 
   Future<void> logout() => _dio.post<void>('/api/auth/logout');
 

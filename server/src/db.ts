@@ -24,6 +24,22 @@ export interface SnapshotRow {
   preset: string | null;
 }
 
+export interface DetectionRow {
+  id: string;
+  ts: number;
+  /** person | animal | vehicle | sound:<id> | tamper */
+  kind: string;
+  /** Notification text, e.g. "偵測到：人（門口）· 92%". */
+  title: string;
+  score: number | null;
+  /** Path relative to storageDir. */
+  image_path: string | null;
+  /** 0 = logged during the kind's cooldown, no notification sent. */
+  notified: number;
+  /** JSON: labels, zones, count, reason. */
+  data: string | null;
+}
+
 export interface EventRow {
   id: number;
   type: string;
@@ -63,6 +79,19 @@ CREATE TABLE IF NOT EXISTS events (
   data  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts DESC);
+
+-- Detection results (objects, sounds, camera blocked), with an annotated image.
+CREATE TABLE IF NOT EXISTS detections (
+  id          TEXT PRIMARY KEY,
+  ts          INTEGER NOT NULL,
+  kind        TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  score       REAL,
+  image_path  TEXT,
+  notified    INTEGER NOT NULL,
+  data        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_detections_ts ON detections(ts DESC);
 
 CREATE TABLE IF NOT EXISTS settings (
   key    TEXT PRIMARY KEY,
@@ -288,6 +317,47 @@ export class Db {
 
   deleteSnapshot(id: string): void {
     this.db.prepare(`DELETE FROM snapshots WHERE id = ?`).run(id);
+  }
+
+  // --- detections ---
+  insertDetection(d: DetectionRow): DetectionRow {
+    this.db
+      .prepare(
+        `INSERT INTO detections (id, ts, kind, title, score, image_path, notified, data)
+         VALUES (@id, @ts, @kind, @title, @score, @image_path, @notified, @data)`,
+      )
+      .run(d);
+    return d;
+  }
+
+  listDetections(limit: number, before?: number, notifiedOnly = false): DetectionRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM detections WHERE ts < ? ${notifiedOnly ? 'AND notified = 1' : ''} ORDER BY ts DESC LIMIT ?`,
+      )
+      .all(before ?? BEFORE_MAX, limit) as DetectionRow[];
+  }
+
+  getDetection(id: string): DetectionRow | undefined {
+    return this.db.prepare(`SELECT * FROM detections WHERE id = ?`).get(id) as DetectionRow | undefined;
+  }
+
+  deleteDetection(id: string): void {
+    this.db.prepare(`DELETE FROM detections WHERE id = ?`).run(id);
+  }
+
+  /** Deletes detections older than [ts] (or all with ts = Infinity); returns their image paths. */
+  deleteDetectionsBefore(ts: number): string[] {
+    return this.db.transaction(() => {
+      const cut = Number.isFinite(ts) ? ts : BEFORE_MAX;
+      const paths = (
+        this.db.prepare(`SELECT image_path FROM detections WHERE ts < ? AND image_path IS NOT NULL`).all(cut) as {
+          image_path: string;
+        }[]
+      ).map((r) => r.image_path);
+      this.db.prepare(`DELETE FROM detections WHERE ts < ?`).run(cut);
+      return paths;
+    })();
   }
 
   // --- events ---
