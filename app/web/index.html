@@ -43,6 +43,13 @@
   </style>
   <script src="passkey.js"></script>
   <script>
+    // Status bar height by screen size (points), for when iOS reports no inset.
+    // Dynamic Island phones are 59 or 62, notch phones 44-50.
+    function statusBarHeight() {
+      var h = Math.max(screen.height, screen.width);
+      var table = { 812: 50, 844: 47, 896: 48, 926: 47, 852: 59, 932: 59, 874: 62, 956: 62 };
+      return table[h] || 62;
+    }
     // iPhone home-screen app: the page can run under the (blurred) status bar and the home
     // indicator. Flutter web doesn't read the safe-area insets itself, so the app asks here.
     // viewport-fit=cover is re-added because Flutter replaces the viewport meta on start.
@@ -64,7 +71,10 @@
       var standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
       var fullHeight = Math.abs(screen.height - innerHeight) < 4 || Math.abs(screen.width - innerHeight) < 4;
       var fallback = standalone && fullHeight && top === 0 && innerHeight > innerWidth;
-      if (fallback) { top = 54; bottom = Math.max(bottom, 34); }
+      if (fallback) { top = statusBarHeight(); bottom = Math.max(bottom, 34); }
+      // A little extra room under the status bar: iOS blurs a band just below it too
+      // (Liquid Glass edge effect), so the header must not start right at its edge.
+      if (top > 0) top += 10;
       return [top, bottom];
     };
   </script>

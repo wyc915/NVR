@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -198,14 +199,16 @@ class _Dock extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    // Same spacing as the subscription app's dock: sinks 10px into the home-indicator area,
+    // at least 10px from the screen edge.
     final bottom = MediaQuery.paddingOf(context).bottom;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 6, 16, bottom > 12 ? bottom : 14),
+      padding: EdgeInsets.fromLTRB(12, 4, 12, math.max(10, bottom - 10)),
       child: Center(
         heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
+          constraints: const BoxConstraints(maxWidth: 440),
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: dark ? scheme.surfaceContainerHigh : scheme.surfaceContainerLowest,
