@@ -11,7 +11,6 @@ import '../../core/models.dart';
 import '../../core/settings.dart';
 import '../../state/status.dart';
 import '../../state/ui.dart';
-import '../../widgets/app_logo.dart';
 import '../events/events_page.dart';
 import '../live/live_page.dart';
 import '../recordings/recordings_page.dart';
@@ -29,7 +28,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   var _tab = 0;
   StreamSubscription<Map<String, dynamic>>? _events;
 
-  static const _titles = ['即時影像', '錄影', '截圖', '事件'];
+  static const _titles = ['即時', '錄影', '截圖', '事件'];
 
   @override
   void initState() {
@@ -155,21 +154,23 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
     return Scaffold(
       appBar: AppBar(
-        title: _tab == 0 ? const AppLogo() : Text(_titles[_tab]),
+        title: Text(_titles[_tab]),
         actions: [
           if (status?.recording.active == true)
-            const Padding(
-              padding: EdgeInsets.only(right: 4),
-              child: Icon(Icons.fiber_manual_record, color: Colors.red, size: 16),
+            const Tooltip(
+              message: '錄影中',
+              child: Icon(Icons.fiber_manual_record, color: Colors.red, size: 22),
             ),
-          Tooltip(
-            message: connected ? '已連線到電腦' : '與電腦的連線中斷',
-            child: Icon(
-              connected ? Icons.cloud_done : Icons.cloud_off,
-              color: connected ? null : Theme.of(context).colorScheme.error,
+          // Connection state shows as the offline banner below, not as an icon here.
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: IconButton(
+              tooltip: '設定',
+              iconSize: 30,
+              icon: const Icon(Icons.settings),
+              onPressed: _openSettings,
             ),
           ),
-          IconButton(tooltip: '設定', icon: const Icon(Icons.settings), onPressed: _openSettings),
         ],
       ),
       body: withBanner,
