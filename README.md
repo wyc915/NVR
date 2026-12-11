@@ -10,9 +10,9 @@
 </p>
 
 <p align="center">
-  <img src="docs/screen-live.jpg" width="280" alt="即時畫面">
+  <img src="docs/screen-live-v2.jpg" width="280" alt="即時畫面">
   &nbsp;&nbsp;
-  <img src="docs/screen-detect.jpg" width="280" alt="辨識設定">
+  <img src="docs/screen-detect-v2.jpg" width="280" alt="辨識設定">
 </p>
 <p align="center"><sub>左：即時畫面（截圖已將鏡頭畫面模糊處理）　右：辨識設定</sub></p>
 
