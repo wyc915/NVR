@@ -19,8 +19,9 @@ export type CameraState = 'idle' | 'starting' | 'live' | 'offline';
 const START_GRACE_MS = 15_000;
 
 /**
- * Owns the camera: one FFmpeg process captures video+audio from DirectShow,
- * encodes H.264 (NVENC or x264) + Opus, and publishes to MediaMTX over RTSP.
+ * Owns the camera: one FFmpeg process captures video+audio from DirectShow and
+ * encodes H.264 (NVENC or x264) + Opus, or pulls a network camera's RTSP stream
+ * (video passed through), and publishes to MediaMTX over RTSP.
  * Everything else (live view, recording, snapshots) reads from MediaMTX.
  *
  * On-demand mode (default): the process only runs while something needs the stream.
@@ -207,6 +208,11 @@ export class Capture {
   }
 
   buildArgs(): string[] {
+    return this.cfg.camera.source === 'rtsp' ? this.rtspArgs() : this.usbArgs();
+  }
+
+  /** USB webcam through DirectShow, always encoded. */
+  private usbArgs(): string[] {
     const p = PRESETS[this.preset];
     const cam = this.cfg.camera;
     const input = cam.audio ? `video=${cam.video}:audio=${cam.audio}` : `video=${cam.video}`;
@@ -226,13 +232,51 @@ export class Capture {
 
     // --- output frame rate (camera may only offer 30fps; drop frames for 15fps presets) ---
     args.push('-r', String(p.fps));
+    args.push(...this.encodeArgs());
+    args.push(...this.audioArgs(!!cam.audio));
+    args.push('-f', 'rtsp', '-rtsp_transport', 'tcp', this.cfg.rtspUrl);
+    return args;
+  }
 
-    // --- video: low latency, no B-frames (required by WebRTC), 1s GOP ---
-    if (cam.encoder === 'nvenc') {
-      args.push('-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-rc', 'cbr');
+  /**
+   * Network camera (e.g. TP-Link Tapo). The 1080p preset pulls the main stream,
+   * 720p the sub stream. Video is passed through as-is unless rtsp.video is "encode".
+   */
+  private rtspArgs(): string[] {
+    const p = PRESETS[this.preset];
+    const { mainUrl, subUrl, video, audio } = this.cfg.camera.rtsp;
+    const url = this.preset === '1080p' ? mainUrl || subUrl : subUrl || mainUrl;
+
+    const args = ['-hide_banner', '-nostats', '-loglevel', 'warning'];
+    // TCP: no lost packets over Wi-Fi. The timeout (µs) makes FFmpeg exit when the
+    // camera disappears, so the supervisor restarts it and the app shows "offline".
+    args.push('-rtsp_transport', 'tcp', '-timeout', '10000000', '-i', url);
+    args.push('-map', '0:v:0');
+    if (audio) args.push('-map', '0:a:0?'); // "?": cameras without a microphone are fine
+
+    if (video === 'copy') {
+      args.push('-c:v', 'copy');
     } else {
-      args.push('-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency');
+      // Fit inside the preset's size (never upscale), keep even dimensions for H.264.
+      const [w, h] = p.size.split('x');
+      args.push(
+        '-vf', `scale='min(${w},iw)':'min(${h},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`,
+        '-r', String(p.fps),
+        ...this.encodeArgs(),
+      );
     }
+    args.push(...this.audioArgs(audio));
+    args.push('-f', 'rtsp', '-rtsp_transport', 'tcp', this.cfg.rtspUrl);
+    return args;
+  }
+
+  /** H.264 for WebRTC: low latency, no B-frames, 1s GOP. */
+  private encodeArgs(): string[] {
+    const p = PRESETS[this.preset];
+    const args =
+      this.cfg.camera.encoder === 'nvenc'
+        ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-rc', 'cbr']
+        : ['-c:v', 'libx264', '-preset', 'veryfast', '-tune', 'zerolatency'];
     args.push(
       '-profile:v', 'main',
       '-pix_fmt', 'yuv420p',
@@ -240,12 +284,11 @@ export class Capture {
       '-bf', '0',
       '-g', String(p.fps), '-keyint_min', String(p.fps),
     );
-
-    // --- audio: Opus for WebRTC (recordings are transcoded to AAC) ---
-    if (cam.audio) args.push('-c:a', 'libopus', '-b:a', '64k', '-ar', '48000', '-ac', '1');
-    else args.push('-an');
-
-    args.push('-f', 'rtsp', '-rtsp_transport', 'tcp', this.cfg.rtspUrl);
     return args;
+  }
+
+  /** Opus for WebRTC (recordings are transcoded to AAC). */
+  private audioArgs(enabled: boolean): string[] {
+    return enabled ? ['-c:a', 'libopus', '-b:a', '64k', '-ar', '48000', '-ac', '1'] : ['-an'];
   }
 }

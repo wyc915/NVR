@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import type { Logger } from '../log.js';
-import { killTree, tailLines } from './proc.js';
+import { killTree, redactUrls, tailLines } from './proc.js';
 import type { ProcessRegistry } from './registry.js';
 
 export interface SupervisorOptions {
@@ -92,7 +92,7 @@ export class Supervisor extends EventEmitter {
     const { name, command, log, registry } = this.opts;
     const args = this.opts.args();
     log.info({ proc: name }, 'starting process');
-    log.debug({ proc: name, command, args }, 'process command line');
+    log.debug({ proc: name, command, args: args.map(redactUrls) }, 'process command line');
 
     const startedAt = Date.now();
     const child = spawn(command, args, {
@@ -103,7 +103,7 @@ export class Supervisor extends EventEmitter {
     });
     this.child = child;
     this.startedAt = startedAt;
-    const onLine = (l: string) => log.debug({ proc: name }, l);
+    const onLine = (l: string) => log.debug({ proc: name }, redactUrls(l));
     const onOut = this.opts.onStdoutLine;
     const out = tailLines(child.stdout, 10, onOut ?? onLine);
     child.stdin?.on('error', () => {}); // EPIPE when the process dies; handled by 'close'
@@ -119,7 +119,7 @@ export class Supervisor extends EventEmitter {
       if (child.pid) registry.remove(child.pid);
       this.child = null;
       this.startedAt = null;
-      this.tail = [...out, ...err];
+      this.tail = [...out, ...err].map(redactUrls);
       this.emit('exit', code);
 
       if (!this.wanted) {

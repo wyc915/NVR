@@ -43,6 +43,23 @@ export interface Config {
   /** Flutter web build served at "/" (for iPhone Safari via `tailscale serve`); skipped if missing. */
   webDir: string;
   camera: {
+    /** "usb" = DirectShow webcam (default), "rtsp" = network camera such as TP-Link Tapo. */
+    source: 'usb' | 'rtsp';
+    /** Network camera (source "rtsp"). The URLs hold the camera password: config.json only. */
+    rtsp: {
+      /** High-quality stream, used by the 1080p preset (Tapo: rtsp://user:pass@IP:554/stream1). */
+      mainUrl: string;
+      /** Low-quality stream, used by the 720p preset (Tapo: …/stream2). Empty = mainUrl. */
+      subUrl: string;
+      /**
+       * "copy" passes the camera's H.264 through untouched (almost no CPU/GPU).
+       * "encode" re-encodes with camera.encoder: needed for H.265 cameras (WebRTC on
+       * iPhone wants H.264) or to force the preset's size and bitrate.
+       */
+      video: 'copy' | 'encode';
+      /** Take the camera's microphone (converted to Opus). */
+      audio: boolean;
+    };
     video: string;
     audio: string | null;
     inputCodec: string | null;
@@ -102,7 +119,11 @@ export function loadConfig(): Config {
   const raw: Config = {
     ...example,
     ...user,
-    camera: { ...example.camera, ...user.camera },
+    camera: {
+      ...example.camera,
+      ...user.camera,
+      rtsp: { ...example.camera.rtsp, ...user.camera?.rtsp },
+    },
     recording: { ...example.recording, ...user.recording },
     auth: { ...example.auth, ...user.auth },
     detector: { ...example.detector, ...user.detector },
@@ -112,6 +133,17 @@ export function loadConfig(): Config {
   }
   if (!isPresetName(raw.camera.defaultPreset)) {
     throw new Error(`camera.defaultPreset must be one of ${Object.keys(PRESETS).join(', ')}`);
+  }
+  if (raw.camera.source !== 'usb' && raw.camera.source !== 'rtsp') {
+    throw new Error('camera.source must be "usb" or "rtsp"');
+  }
+  if (raw.camera.source === 'rtsp') {
+    const { mainUrl, subUrl, video } = raw.camera.rtsp;
+    for (const [key, url] of [['mainUrl', mainUrl], ['subUrl', subUrl]] as const) {
+      if (url && !/^rtsps?:\/\//i.test(url)) throw new Error(`camera.rtsp.${key} must start with rtsp://`);
+    }
+    if (!mainUrl && !subUrl) throw new Error('camera.source is "rtsp": set camera.rtsp.mainUrl in config.json');
+    if (video !== 'copy' && video !== 'encode') throw new Error('camera.rtsp.video must be "copy" or "encode"');
   }
   const abs = (p: string) => path.resolve(SERVER_ROOT, p);
   return {

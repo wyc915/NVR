@@ -116,7 +116,7 @@ flowchart LR
 
 | 元件 | 技術 | 職責 |
 |---|---|---|
-| 擷取 | FFmpeg（DirectShow → NVENC H.264 / Opus） | 讀 USB 鏡頭與麥克風，編碼後推到 MediaMTX。用電腦時鐘標時間戳，修正鏡頭實際幀率不穩造成的延遲累積和音畫不同步 |
+| 擷取 | FFmpeg（DirectShow → NVENC H.264 / Opus，或 RTSP 網路攝影機） | 讀 USB 鏡頭與麥克風，編碼後推到 MediaMTX。用電腦時鐘標時間戳，修正鏡頭實際幀率不穩造成的延遲累積和音畫不同步。網路攝影機則直接轉送它的 H.264，只把聲音轉成 Opus |
 | 串流 | [MediaMTX](https://github.com/bluenviron/mediamtx) | 一路輸入、多路輸出：WebRTC 給手機，RTSP 給錄影與截圖。驗證交給 Node 服務 |
 | 控制服務 | Node.js 20 + TypeScript、Fastify 5、better-sqlite3、pino | 啟動並監控所有子程序（掛掉自動重啟）、REST API、WebSocket 即時事件、錄影/截圖索引、提供網頁版、轉送 WHEP |
 | 辨識 | Python、ONNX Runtime、OpenCV；D-FINE-S（物件）、YAMNet（聲音） | 有 App 連線時才執行：移動偵測 → 物件辨識、區域判斷；聲音事件；鏡頭遮擋。結果交給 Node 做 1 分鐘冷卻並推播（詳見 [detector/README.md](detector/README.md)） |
@@ -170,7 +170,7 @@ flowchart LR
 
 ## 安裝與部署
 
-需求：Windows 10/11、NVIDIA 顯示卡（驅動需支援所用 FFmpeg 的 NVENC 版本；沒有的話把 `camera.encoder` 改成 `x264`）、USB 鏡頭；要用辨識功能另需 Python 3.10 以上（辨識在 CPU 上執行，不需要顯示卡）。
+需求：Windows 10/11、NVIDIA 顯示卡（驅動需支援所用 FFmpeg 的 NVENC 版本；沒有的話把 `camera.encoder` 改成 `x264`）、USB 鏡頭或支援 RTSP 的網路攝影機；要用辨識功能另需 Python 3.10 以上（辨識在 CPU 上執行，不需要顯示卡）。
 
 1. **安裝工具**：Node.js 20、[FFmpeg](https://www.gyan.dev/ffmpeg/builds/)（加入 PATH）、Flutter SDK（只有要編 App 時才需要）、Python 3.10+（只有要用辨識時才需要）
 2. **下載 MediaMTX**：把 [Windows 版](https://github.com/bluenviron/mediamtx/releases) 的 `mediamtx.exe` 放到 `mediamtx/`
@@ -181,6 +181,24 @@ flowchart LR
    npm start          # 第一次啟動會產生 config.json 和隨機 token
    ```
    用 `ffmpeg -list_devices true -f dshow -i dummy` 查出鏡頭和麥克風名稱，填進 `config.json` 的 `camera.video` / `camera.audio`
+
+   **改用網路攝影機（RTSP，例如 TP-Link Tapo）**：鏡頭透過 Wi-Fi 傳畫面給電腦，不必用 USB 線接在電腦上，但電腦還是要開著。
+   1. 在 Tapo App 的「進階設定 → 攝影機帳戶」建立一組帳號密碼，並在路由器上幫鏡頭保留固定 IP
+   2. 先用 VLC「開啟網路串流」確認 `rtsp://帳號:密碼@鏡頭IP:554/stream1` 看得到畫面
+   3. 在 `config.json` 的 `camera` 裡設定（密碼只放在 `config.json`，這個檔不會進 git；日誌裡的網址密碼會顯示成 `***`）：
+      ```json
+      "source": "rtsp",
+      "rtsp": {
+        "mainUrl": "rtsp://帳號:密碼@192.168.1.50:554/stream1",
+        "subUrl": "rtsp://帳號:密碼@192.168.1.50:554/stream2",
+        "video": "copy",
+        "audio": true
+      }
+      ```
+      - App 的 `1080p` 用主串流（`mainUrl`），`720p` 用副串流（`subUrl`）；只填一個時兩者共用
+      - `video: "copy"` 直接轉送鏡頭的 H.264，幾乎不佔 CPU 和顯示卡，但解析度和位元率由鏡頭決定。鏡頭輸出 H.265 時要改成 `"encode"`（iPhone 的 WebRTC 需要 H.264），會用 `camera.encoder` 重新編碼成 App 選的畫質
+      - 聲音會轉成 Opus；鏡頭沒有麥克風或不想收音時設 `audio: false`
+   4. 重新啟動伺服器。改回 USB 鏡頭只要把 `source` 設回 `"usb"`
 4. **網頁版**（會加上版本號，已開啟的 App 回到前景時會自動更新）
    ```bash
    scripts\build-web.ps1

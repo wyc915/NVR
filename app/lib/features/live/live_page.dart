@@ -522,7 +522,11 @@ class _Controls extends StatelessWidget {
           CameraState.offline => _InfoRow(icon: Icons.videocam_off, text: '鏡頭離線', color: scheme.error),
         },
         _InfoRow(icon: Icons.storage, text: '硬碟剩餘 ${formatBytes(status.diskFree)} / ${formatBytes(status.diskTotal)}'),
-        _InfoRow(icon: Icons.memory, text: '編碼器：${status.encoder == 'nvenc' ? 'NVIDIA NVENC' : 'CPU (x264)'}'),
+        _InfoRow(icon: Icons.memory, text: '編碼器：${switch (status.encoder) {
+          'nvenc' => 'NVIDIA NVENC',
+          'copy' => '網路攝影機原始畫面（不重新編碼）',
+          _ => 'CPU (x264)',
+        }}'),
       ],
     );
   }

@@ -93,3 +93,6 @@ export function stopFfmpeg(child: ChildProcess, timeoutMs = 5000): Promise<void>
     }
   });
 }
+
+/** Hides passwords in URLs (rtsp://user:pass@host → rtsp://***@host) before logging. */
+export const redactUrls = (s: string): string => s.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1***@');

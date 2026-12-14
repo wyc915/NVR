@@ -23,6 +23,13 @@
   "webDir": "../app/build/web",
 
   "camera": {
+    "source": "usb",
+    "rtsp": {
+      "mainUrl": "",
+      "subUrl": "",
+      "video": "copy",
+      "audio": true
+    },
     "video": "GENERAL WEBCAM",
     "audio": "麥克風 (GENERAL WEBCAM)",
     "inputCodec": "mjpeg",
